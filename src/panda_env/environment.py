@@ -13,7 +13,7 @@ import yaml
 
 @dataclass(frozen=True)
 class SitePose:
-    """World-frame pose of a named grasp site.
+    """World-frame pose of a named work-site frame.
 
     Attributes:
         position: Site position in meters, as an ``(x, y, z)`` NumPy array.
@@ -26,10 +26,22 @@ class SitePose:
 
 @dataclass(frozen=True)
 class GraspTarget:
-    """Sampled grasp point in a work site's world-frame region."""
+    """Sampled grasp pose in a work site's world-frame region."""
 
     site_name: str
     position: np.ndarray
+    quaternion: np.ndarray
+
+
+@dataclass(frozen=True)
+class Collision:
+    """A MuJoCo contact involving the robot at a checked configuration."""
+
+    body1: str
+    body2: str
+    geom1: int
+    geom2: int
+    distance: float
 
 
 class PandaEnvironment:
@@ -61,6 +73,10 @@ class PandaEnvironment:
         robot_config = self.config["robot"]
         self.joint_names = tuple(robot_config["joint_names"])
         self.actuator_names = tuple(robot_config["actuator_names"])
+        self.gripper_joint_names = tuple(robot_config["gripper_joint_names"])
+        self.gripper_open_joint_positions = np.asarray(
+            robot_config["gripper_open_joint_positions"], dtype=float
+        )
         self.home_q = np.deg2rad(np.asarray(robot_config["home_q_degrees"], dtype=float))
         if len(self.joint_names) != 7 or len(self.actuator_names) != 7 or self.home_q.shape != (7,):
             raise ValueError("the Panda configuration must specify seven arm joints and actuators")
@@ -70,9 +86,25 @@ class PandaEnvironment:
         self._add_obstacles(spec, self.config.get("obstacles", []))
         self.model = spec.compile()
         self.model.opt.timestep = float(self.config["simulation"]["timestep"])
+        self.collision_margin = float(self.config["simulation"].get("collision_margin", 0.0))
+        if not np.isfinite(self.collision_margin) or self.collision_margin < 0:
+            raise ValueError("collision_margin must be finite and non-negative")
         self.data = mujoco.MjData(self.model)
+        self._ik_data = mujoco.MjData(self.model)
+        self._collision_data = mujoco.MjData(self.model)
         self.rng = np.random.default_rng(self.config["simulation"].get("seed", 0))
         self.grasp_margin = float(self.config["simulation"].get("grasp_margin", 0.0))
+        self.grasp_orientation = np.asarray(
+            self.config["simulation"].get("grasp_orientation_wxyz", [1.0, 0.0, 0.0, 0.0]),
+            dtype=float,
+        )
+        if (
+            self.grasp_orientation.shape != (4,)
+            or not np.all(np.isfinite(self.grasp_orientation))
+            or np.linalg.norm(self.grasp_orientation) <= 1e-12
+        ):
+            raise ValueError("grasp_orientation_wxyz must be a finite nonzero quaternion")
+        self.grasp_orientation /= np.linalg.norm(self.grasp_orientation)
         self._next_site_index = 0
         self.active_grasp_target: GraspTarget | None = None
 
@@ -80,6 +112,26 @@ class PandaEnvironment:
         self._qpos_addresses = self.model.jnt_qposadr[self._joint_ids].copy()
         self._dof_addresses = self.model.jnt_dofadr[self._joint_ids].copy()
         self._actuator_ids = np.array([self._id(mujoco.mjtObj.mjOBJ_ACTUATOR, n) for n in self.actuator_names])
+        self._gripper_joint_ids = np.array(
+            [self._id(mujoco.mjtObj.mjOBJ_JOINT, n) for n in self.gripper_joint_names]
+        )
+        self._gripper_qpos_addresses = self.model.jnt_qposadr[self._gripper_joint_ids].copy()
+        self._gripper_actuator_id = self._id(
+            mujoco.mjtObj.mjOBJ_ACTUATOR, robot_config["gripper_actuator_name"]
+        )
+        if self.gripper_open_joint_positions.shape != self._gripper_qpos_addresses.shape:
+            raise ValueError("gripper open positions must match the configured gripper joints")
+        self.gripper_open_control = float(robot_config["gripper_open_control"])
+        self._joint_bounds = self.model.jnt_range[self._joint_ids].copy()
+        self._hand_body_id = self._id(
+            mujoco.mjtObj.mjOBJ_BODY, robot_config["end_effector_body"]
+        )
+        for site in self.config["sites"]:
+            geom_id = self._id(mujoco.mjtObj.mjOBJ_GEOM, f"{site['name']}_pad")
+            self.model.geom_margin[geom_id] = max(self.model.geom_margin[geom_id], self.collision_margin)
+        for obstacle in self.config.get("obstacles", []):
+            geom_id = self._id(mujoco.mjtObj.mjOBJ_GEOM, obstacle["name"])
+            self.model.geom_margin[geom_id] = max(self.model.geom_margin[geom_id], self.collision_margin)
         self._site_ids = {
             site["name"]: self._id(mujoco.mjtObj.mjOBJ_SITE, f"{site['name']}_frame")
             for site in self.config["sites"]
@@ -149,12 +201,14 @@ class PandaEnvironment:
             name: Work-site name from the ``sites`` list in the scene YAML.
 
         Raises:
-            KeyError: If ``name`` does not identify a configured grasp site.
+            KeyError: If ``name`` does not identify a configured work site.
         """
         if name not in self._site_ids:
             raise KeyError(f"unknown site {name!r}; available sites: {tuple(self._site_ids)}")
         site_id = self._site_ids[name]
-        return SitePose(self.data.site_xpos[site_id].copy(), self.data.site_xquat[site_id].copy())
+        quaternion = np.zeros(4)
+        mujoco.mju_mat2Quat(quaternion, self.data.site_xmat[site_id])
+        return SitePose(self.data.site_xpos[site_id].copy(), quaternion)
 
     def clear_grasp_target(self) -> None:
         """Clear the current runtime grasp target, if one is active."""
@@ -193,9 +247,188 @@ class PandaEnvironment:
             ],
             dtype=float,
         )
-        self.active_grasp_target = GraspTarget(site["name"], position)
+        self.active_grasp_target = GraspTarget(
+            site["name"], position, self.grasp_orientation.copy()
+        )
         self._next_site_index = (self._next_site_index + 1) % len(sites)
         return self.active_grasp_target
+
+    def inverse_kinematics(
+        self,
+        position: np.ndarray,
+        start_q: np.ndarray | None = None,
+        orientation: np.ndarray | None = None,
+        *,
+        tolerance: float = 0.005,
+        orientation_tolerance: float = 0.05,
+        max_iterations: int = 500,
+        damping: float = 0.05,
+        max_joint_step: float = 0.1,
+    ) -> np.ndarray | None:
+        """Solve Panda hand pose IK using damped least squares.
+
+        The target position represents the hand body's origin. When no target
+        orientation is supplied, the configured grasp orientation is used. The
+        live simulation state is not modified.
+
+        Args:
+            position: Desired world-frame hand position in meters.
+            start_q: Optional initial arm configuration in radians. The current
+                simulated arm configuration is used by default.
+            orientation: Optional desired hand quaternion in MuJoCo ``(w, x,
+                y, z)`` order.
+            tolerance: Position error threshold in meters.
+            orientation_tolerance: Angular error threshold in radians.
+            max_iterations: Maximum number of DLS updates.
+            damping: Positive damping factor for the Jacobian solve.
+            max_joint_step: Maximum absolute change per joint per iteration,
+                in radians.
+
+        Returns:
+            A seven-joint solution in radians, or ``None`` if the target does
+            not converge within the iteration limit.
+
+        Raises:
+            ValueError: If inputs or solver parameters are invalid.
+        """
+        target = np.asarray(position, dtype=float)
+        target_quaternion = (
+            self.grasp_orientation.copy()
+            if orientation is None
+            else np.asarray(orientation, dtype=float).copy()
+        )
+        q = self.q if start_q is None else np.asarray(start_q, dtype=float).copy()
+        if target.shape != (3,) or not np.all(np.isfinite(target)):
+            raise ValueError("IK target must contain three finite position values")
+        if (
+            target_quaternion.shape != (4,)
+            or not np.all(np.isfinite(target_quaternion))
+            or np.linalg.norm(target_quaternion) <= 1e-12
+        ):
+            raise ValueError("IK orientation must be a finite nonzero quaternion")
+        target_quaternion /= np.linalg.norm(target_quaternion)
+        if q.shape != (7,) or not np.all(np.isfinite(q)):
+            raise ValueError("IK start_q must contain seven finite joint values")
+        if (
+            not np.isfinite(tolerance) or tolerance <= 0
+            or not np.isfinite(orientation_tolerance) or orientation_tolerance <= 0
+            or max_iterations <= 0
+            or not np.isfinite(damping) or damping <= 0
+            or not np.isfinite(max_joint_step) or max_joint_step <= 0
+        ):
+            raise ValueError("IK tolerance, damping, step size, and iteration count must be positive")
+        if np.any(q < self._joint_bounds[:, 0]) or np.any(q > self._joint_bounds[:, 1]):
+            raise ValueError("IK start_q is outside the arm joint limits")
+
+        data = self._ik_data
+        data.qpos[:] = self.data.qpos
+        data.qpos[self._gripper_qpos_addresses] = self.gripper_open_joint_positions
+        data.qvel[:] = 0.0
+        jacobian = np.zeros((3, self.model.nv))
+        angular_jacobian = np.zeros((3, self.model.nv))
+        dof_addresses = self.model.jnt_dofadr[self._joint_ids]
+        for _ in range(max_iterations):
+            data.qpos[self._qpos_addresses] = q
+            mujoco.mj_forward(self.model, data)
+            position_error = target - data.xpos[self._hand_body_id]
+            current_quaternion = np.zeros(4)
+            mujoco.mju_mat2Quat(current_quaternion, data.xmat[self._hand_body_id])
+            local_rotation_error = np.zeros(3)
+            mujoco.mju_subQuat(
+                local_rotation_error, target_quaternion, current_quaternion
+            )
+            rotation_error = (
+                data.xmat[self._hand_body_id].reshape(3, 3) @ local_rotation_error
+            )
+            if (
+                np.linalg.norm(position_error) <= tolerance
+                and np.linalg.norm(rotation_error) <= orientation_tolerance
+            ):
+                return q.copy()
+
+            mujoco.mj_jacBody(
+                self.model,
+                data,
+                jacobian,
+                angular_jacobian,
+                self._hand_body_id,
+            )
+            orientation_weight = 0.25
+            arm_jacobian = np.vstack(
+                (
+                    jacobian[:, dof_addresses],
+                    orientation_weight * angular_jacobian[:, dof_addresses],
+                )
+            )
+            error = np.concatenate(
+                (position_error, orientation_weight * rotation_error)
+            )
+            delta_q = arm_jacobian.T @ np.linalg.solve(
+                arm_jacobian @ arm_jacobian.T + damping**2 * np.eye(6), error
+            )
+            delta_q = np.clip(delta_q, -max_joint_step, max_joint_step)
+            q = np.clip(
+                q + delta_q,
+                self._joint_bounds[:, 0],
+                self._joint_bounds[:, 1],
+            )
+        return None
+
+    def configuration_collisions(self, q: np.ndarray) -> tuple[Collision, ...]:
+        """Return robot self-collisions and robot-to-scene contacts at ``q``.
+
+        The checker evaluates a scratch MuJoCo data object, with the gripper
+        held open. Contacts between two world-attached scene geoms are ignored.
+        Configured environment geom margins provide clearance around pads and
+        obstacles.
+
+        Args:
+            q: Seven arm joint positions in radians.
+
+        Raises:
+            ValueError: If ``q`` is malformed or outside the joint limits.
+        """
+        configuration = np.asarray(q, dtype=float)
+        if configuration.shape != (7,) or not np.all(np.isfinite(configuration)):
+            raise ValueError("collision-check configuration must contain seven finite values")
+        if np.any(configuration < self._joint_bounds[:, 0]) or np.any(
+            configuration > self._joint_bounds[:, 1]
+        ):
+            raise ValueError("collision-check configuration is outside the arm joint limits")
+
+        data = self._collision_data
+        data.qpos[:] = self.data.qpos
+        data.qpos[self._qpos_addresses] = configuration
+        data.qpos[self._gripper_qpos_addresses] = self.gripper_open_joint_positions
+        data.qvel[:] = 0.0
+        data.ctrl[self._actuator_ids] = configuration
+        data.ctrl[self._gripper_actuator_id] = self.gripper_open_control
+        mujoco.mj_forward(self.model, data)
+
+        collisions = []
+        for contact in data.contact[: data.ncon]:
+            geom1, geom2 = int(contact.geom1), int(contact.geom2)
+            body1 = int(self.model.geom_bodyid[geom1])
+            body2 = int(self.model.geom_bodyid[geom2])
+            if body1 == 0 and body2 == 0:
+                continue
+            collisions.append(
+                Collision(
+                    body1=mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body1) or "world",
+                    body2=mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body2) or "world",
+                    geom1=geom1,
+                    geom2=geom2,
+                    distance=float(contact.dist),
+                )
+            )
+        return tuple(collisions)
+
+    def is_collision_free(self, q: np.ndarray) -> bool:
+        """Return whether ``q`` is within limits and has no robot contacts."""
+        try:
+            return not self.configuration_collisions(q)
+        except ValueError:
+            return False
 
     def reset(self, q: np.ndarray | None = None) -> None:
         """Reset MuJoCo and set the arm and position actuators to ``q``.
@@ -213,7 +446,9 @@ class PandaEnvironment:
         mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[self._qpos_addresses] = configuration
         self.data.qvel[self._dof_addresses] = 0.0
+        self.data.qpos[self._gripper_qpos_addresses] = self.gripper_open_joint_positions
         self.data.ctrl[self._actuator_ids] = configuration
+        self.data.ctrl[self._gripper_actuator_id] = self.gripper_open_control
         mujoco.mj_forward(self.model, self.data)
         self.clear_grasp_target()
         self._next_site_index = 0
