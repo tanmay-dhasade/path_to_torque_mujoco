@@ -91,6 +91,7 @@ class PandaEnvironment:
             raise ValueError("collision_margin must be finite and non-negative")
         self.data = mujoco.MjData(self.model)
         self._ik_data = mujoco.MjData(self.model)
+        self._fk_data = mujoco.MjData(self.model)
         self._collision_data = mujoco.MjData(self.model)
         self.rng = np.random.default_rng(self.config["simulation"].get("seed", 0))
         self.grasp_margin = float(self.config["simulation"].get("grasp_margin", 0.0))
@@ -106,6 +107,7 @@ class PandaEnvironment:
             raise ValueError("grasp_orientation_wxyz must be a finite nonzero quaternion")
         self.grasp_orientation /= np.linalg.norm(self.grasp_orientation)
         self._next_site_index = 0
+        self._active_site_index: int | None = None
         self.active_grasp_target: GraspTarget | None = None
 
         self._joint_ids = np.array([self._id(mujoco.mjtObj.mjOBJ_JOINT, n) for n in self.joint_names])
@@ -194,6 +196,29 @@ class PandaEnvironment:
         """Current seven arm-joint positions in radians, returned as a copy."""
         return self.data.qpos[self._qpos_addresses].copy()
 
+    @property
+    def joint_limits(self) -> np.ndarray:
+        """Arm joint limits as an ``(7, 2)`` array of radians."""
+        return self._joint_bounds.copy()
+
+    def forward_kinematics(self, q: np.ndarray) -> SitePose:
+        """Return the Panda hand pose for ``q`` without changing live state."""
+        configuration = np.asarray(q, dtype=float)
+        if configuration.shape != (7,) or not np.all(np.isfinite(configuration)):
+            raise ValueError("FK configuration must contain seven finite values")
+        if np.any(configuration < self._joint_bounds[:, 0]) or np.any(
+            configuration > self._joint_bounds[:, 1]
+        ):
+            raise ValueError("FK configuration is outside the arm joint limits")
+        data = self._fk_data
+        data.qpos[:] = self.data.qpos
+        data.qpos[self._qpos_addresses] = configuration
+        data.qpos[self._gripper_qpos_addresses] = self.gripper_open_joint_positions
+        mujoco.mj_forward(self.model, data)
+        quaternion = np.zeros(4)
+        mujoco.mju_mat2Quat(quaternion, data.xmat[self._hand_body_id])
+        return SitePose(data.xpos[self._hand_body_id].copy(), quaternion)
+
     def site_pose(self, name: str) -> SitePose:
         """Return a configured work-site frame pose in world coordinates.
 
@@ -213,6 +238,7 @@ class PandaEnvironment:
     def clear_grasp_target(self) -> None:
         """Clear the current runtime grasp target, if one is active."""
         self.active_grasp_target = None
+        self._active_site_index = None
 
     def advance_grasp_target(self) -> GraspTarget:
         """Replace the current target with a sample from the next work site.
@@ -233,7 +259,21 @@ class PandaEnvironment:
             raise ValueError("cannot sample a grasp target without configured sites")
 
         self.clear_grasp_target()
-        site = sites[self._next_site_index]
+        site_index = self._next_site_index
+        target = self._sample_site_target(site_index)
+        self._next_site_index = (site_index + 1) % len(sites)
+        return target
+
+    def resample_grasp_target(self) -> GraspTarget:
+        """Sample another point within the currently active work site."""
+        if self._active_site_index is None:
+            raise ValueError("cannot resample because no work site is active")
+        return self._sample_site_target(self._active_site_index)
+
+    def _sample_site_target(self, site_index: int) -> GraspTarget:
+        """Sample a configured site region without advancing the site cycle."""
+        sites = self.config["sites"]
+        site = sites[site_index]
         half_x, half_y, _ = map(float, site["half_extents"])
         margin = self.grasp_margin
         if not np.isfinite(margin) or margin < 0 or margin >= min(half_x, half_y):
@@ -250,7 +290,7 @@ class PandaEnvironment:
         self.active_grasp_target = GraspTarget(
             site["name"], position, self.grasp_orientation.copy()
         )
-        self._next_site_index = (self._next_site_index + 1) % len(sites)
+        self._active_site_index = site_index
         return self.active_grasp_target
 
     def inverse_kinematics(
@@ -430,6 +470,30 @@ class PandaEnvironment:
         except ValueError:
             return False
 
+    def is_edge_collision_free(
+        self,
+        start_q: np.ndarray,
+        end_q: np.ndarray,
+        resolution: float = 0.04,
+    ) -> bool:
+        """Check interpolated joint configurations along a straight joint edge."""
+        start = np.asarray(start_q, dtype=float)
+        end = np.asarray(end_q, dtype=float)
+        if (
+            start.shape != (7,)
+            or end.shape != (7,)
+            or not np.all(np.isfinite(start))
+            or not np.all(np.isfinite(end))
+            or not np.isfinite(resolution)
+            or resolution <= 0
+        ):
+            return False
+        steps = max(1, int(np.ceil(np.linalg.norm(end - start) / resolution)))
+        return all(
+            self.is_collision_free(start + (end - start) * (index / steps))
+            for index in range(steps + 1)
+        )
+
     def reset(self, q: np.ndarray | None = None) -> None:
         """Reset MuJoCo and set the arm and position actuators to ``q``.
 
@@ -452,6 +516,7 @@ class PandaEnvironment:
         mujoco.mj_forward(self.model, self.data)
         self.clear_grasp_target()
         self._next_site_index = 0
+        self._active_site_index = None
 
     def command(self, q: np.ndarray) -> None:
         """Set the seven position-actuator targets without teleporting the arm.

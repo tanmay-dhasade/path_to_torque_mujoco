@@ -34,3 +34,10 @@ obstacles:
     y: 0.0
     half_extents: [0.32, 0.025, 0.15]
     rgba: [0.75, 0.2, 0.15, 1.0]
+
+planner:
+  step_size: 0.2
+  max_iterations: 3000
+  goal_bias: 0.15
+  edge_resolution: 0.04
+  target_attempts: 12

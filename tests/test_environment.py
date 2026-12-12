@@ -36,6 +36,16 @@ class PandaEnvironmentTests(unittest.TestCase):
             self.assertAlmostEqual(target.position[2], site["grasp_height"])
             self.assertAlmostEqual(np.linalg.norm(target.quaternion), 1.0)
 
+    def test_resample_keeps_target_on_current_site(self) -> None:
+        initial = self.environment.advance_grasp_target()
+
+        replacement = self.environment.resample_grasp_target()
+        next_site = self.environment.advance_grasp_target()
+
+        self.assertEqual(replacement.site_name, initial.site_name)
+        self.assertNotEqual(replacement.position.tolist(), initial.position.tolist())
+        self.assertEqual(next_site.site_name, "work_site_right")
+
     def test_pose_ik_converges_without_changing_live_state(self) -> None:
         target = self.environment.advance_grasp_target()
         initial_q = self.environment.q

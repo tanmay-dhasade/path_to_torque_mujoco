@@ -7,12 +7,14 @@ The project-owned environment loads the `franka_emika_panda` model through
 invisible named MuJoCo frame on each pad, and a collision-enabled block between
 the pads. The frames identify work areas; they are not grasp targets. Grasp
 poses are sampled at runtime and visualized as planning targets. Press Enter
-to sample a target on the next site; pressing Enter again clears the displayed
-target and samples on the other site. The site order cycles. For now this is a
-manual step because motion planning and execution are not implemented yet. The
-same target-advance method can be called automatically after a future executor
-confirms arrival. The robot starts at its configured seven-joint home pose,
-with position actuators holding that pose.
+to sample the next target, solve IK, check the goal, and run joint-space
+RRT-Connect from the current arm configuration. Invalid IK or colliding goals
+are resampled within that site up to `planner.target_attempts`. Press Enter
+again to replace the target and plan to the other site. The site order cycles. The viewer shows
+the target and planned end-effector route; the robot remains at its current
+configuration because trajectory generation and execution are not implemented
+yet. The robot starts at its configured seven-joint home pose, with position
+actuators holding that pose.
 
 The sites, obstacle, grasp sampling margin, and robot settings are in
 `config/scene.yaml`. Grasp positions are sampled uniformly inside each pad's
@@ -67,4 +69,8 @@ The environment also provides pose IK and configuration collision checks:
   any reported robot contact.
 
 These checks evaluate scratch MuJoCo data, so they do not move the live viewer
-state. Path-segment collision checking will be added with the planner.
+state. `is_edge_collision_free(start_q, end_q, resolution)` interpolates in
+joint space and checks each sampled configuration. RRT-Connect uses that method
+for every proposed edge. Its implementation is in
+`src/panda_planning/rrt_connect.py`; the viewer-to-environment planning flow is
+in `src/panda_planning/session.py`.
