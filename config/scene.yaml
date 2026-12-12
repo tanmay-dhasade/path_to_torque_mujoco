@@ -3,6 +3,11 @@ simulation:
   seed: 0
   grasp_margin: 0.06
   collision_margin: 0.025
+  obstacle_margin: 0.05
+  runtime_collision_margin: 0.025
+  runtime_obstacle_margin: 0.025
+  allowed_contacts:
+    - [link0, floor]
   grasp_orientation_wxyz: [0.0, 1.0, 0.0, 0.0]
 
 robot:
@@ -39,5 +44,18 @@ planner:
   step_size: 0.2
   max_iterations: 3000
   goal_bias: 0.15
-  edge_resolution: 0.04
+  edge_resolution: 0.02
   target_attempts: 12
+
+optimization:
+  shortcut_attempts: 200
+  blend_fraction: 0.2
+  blend_resolution: 0.04
+
+execution:
+  velocity_limits: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+  acceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  max_path_step: 0.04
+  arrival_tolerance: 0.02
+  settle_timeout: 5.0
+  collision_check_interval: 1

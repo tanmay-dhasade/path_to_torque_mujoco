@@ -14,9 +14,9 @@ from panda_planning.session import PlanningSession
 def run_viewer(session: PlanningSession) -> None:
     """Run the environment in MuJoCo's passive interactive viewer.
 
-    The loop advances one simulation step, synchronizes the viewer, then waits
-    for the remainder of the model timestep to approximate real-time playback.
-    It returns when the viewer window closes.
+    The loop advances trajectory execution, steps MuJoCo, synchronizes the
+    viewer, then waits for the remainder of the model timestep to approximate
+    real-time playback. It returns when the viewer window closes.
 
     Args:
         session: Planning session whose environment is displayed. Enter samples
@@ -40,6 +40,7 @@ def run_viewer(session: PlanningSession) -> None:
         rendered_generation = -1
         while viewer.is_running():
             started = time.perf_counter()
+            session.step()
             environment.step()
             if session.generation != rendered_generation:
                 _sync_planning_visuals(viewer, session)

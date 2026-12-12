@@ -21,6 +21,7 @@ class PlanResult:
     path: np.ndarray | None
     iterations: int
     planning_time: float
+    optimization_time: float = 0.0
 
 
 class _Tree:

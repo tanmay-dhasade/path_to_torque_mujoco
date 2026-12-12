@@ -1,0 +1,4 @@
+method,median_compute_seconds,trajectory_duration_seconds
+Linear Python,8.814100874587893e-05,2.756796849450561
+TOPPRA Python,0.023971575996256433,5.699006089430169
+TOPPRA C++,0.000224969,5.69900604719

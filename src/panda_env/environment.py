@@ -87,8 +87,32 @@ class PandaEnvironment:
         self.model = spec.compile()
         self.model.opt.timestep = float(self.config["simulation"]["timestep"])
         self.collision_margin = float(self.config["simulation"].get("collision_margin", 0.0))
-        if not np.isfinite(self.collision_margin) or self.collision_margin < 0:
-            raise ValueError("collision_margin must be finite and non-negative")
+        self.obstacle_margin = float(
+            self.config["simulation"].get("obstacle_margin", self.collision_margin)
+        )
+        self.runtime_collision_margin = float(
+            self.config["simulation"].get("runtime_collision_margin", self.collision_margin)
+        )
+        self.runtime_obstacle_margin = float(
+            self.config["simulation"].get("runtime_obstacle_margin", self.obstacle_margin)
+        )
+        self.allowed_contact_pairs = {
+            frozenset(str(name) for name in pair)
+            for pair in self.config["simulation"].get("allowed_contacts", [])
+        }
+        if (
+            not np.isfinite(self.collision_margin)
+            or self.collision_margin < 0
+            or not np.isfinite(self.obstacle_margin)
+            or self.obstacle_margin < 0
+            or not np.isfinite(self.runtime_collision_margin)
+            or self.runtime_collision_margin < 0
+            or self.runtime_collision_margin > self.collision_margin
+            or not np.isfinite(self.runtime_obstacle_margin)
+            or self.runtime_obstacle_margin < 0
+            or self.runtime_obstacle_margin > self.obstacle_margin
+        ):
+            raise ValueError("runtime and planning margins must be finite, non-negative, and ordered")
         self.data = mujoco.MjData(self.model)
         self._ik_data = mujoco.MjData(self.model)
         self._fk_data = mujoco.MjData(self.model)
@@ -128,12 +152,23 @@ class PandaEnvironment:
         self._hand_body_id = self._id(
             mujoco.mjtObj.mjOBJ_BODY, robot_config["end_effector_body"]
         )
+        self._obstacle_geom_ids: set[int] = set()
+        self._scene_geom_ids = tuple(
+            geom_id
+            for geom_id in range(self.model.ngeom)
+            if self.model.geom_bodyid[geom_id] == 0
+        )
+        self._robot_collision_geom_ids = tuple(
+            geom_id
+            for geom_id in range(self.model.ngeom)
+            if self.model.geom_bodyid[geom_id] != 0
+            and (self.model.geom_contype[geom_id] or self.model.geom_conaffinity[geom_id])
+        )
         for site in self.config["sites"]:
-            geom_id = self._id(mujoco.mjtObj.mjOBJ_GEOM, f"{site['name']}_pad")
-            self.model.geom_margin[geom_id] = max(self.model.geom_margin[geom_id], self.collision_margin)
+            self._id(mujoco.mjtObj.mjOBJ_GEOM, f"{site['name']}_pad")
         for obstacle in self.config.get("obstacles", []):
             geom_id = self._id(mujoco.mjtObj.mjOBJ_GEOM, obstacle["name"])
-            self.model.geom_margin[geom_id] = max(self.model.geom_margin[geom_id], self.collision_margin)
+            self._obstacle_geom_ids.add(geom_id)
         self._site_ids = {
             site["name"]: self._id(mujoco.mjtObj.mjOBJ_SITE, f"{site['name']}_frame")
             for site in self.config["sites"]
@@ -414,16 +449,26 @@ class PandaEnvironment:
             )
         return None
 
-    def configuration_collisions(self, q: np.ndarray) -> tuple[Collision, ...]:
+    def configuration_collisions(
+        self,
+        q: np.ndarray,
+        *,
+        site_margin: float | None = None,
+        obstacle_margin: float | None = None,
+    ) -> tuple[Collision, ...]:
         """Return robot self-collisions and robot-to-scene contacts at ``q``.
 
         The checker evaluates a scratch MuJoCo data object, with the gripper
         held open. Contacts between two world-attached scene geoms are ignored.
-        Configured environment geom margins provide clearance around pads and
-        obstacles.
+        Geometry-distance queries apply planning clearance without changing
+        physical contacts in the live simulation.
 
         Args:
             q: Seven arm joint positions in radians.
+            site_margin: Optional clearance override for pads and the floor.
+                It cannot exceed the configured planning margin.
+            obstacle_margin: Optional clearance override for configured
+                obstacles. It cannot exceed the configured planning margin.
 
         Raises:
             ValueError: If ``q`` is malformed or outside the joint limits.
@@ -436,31 +481,99 @@ class PandaEnvironment:
         ):
             raise ValueError("collision-check configuration is outside the arm joint limits")
 
+        site_clearance = self.collision_margin if site_margin is None else float(site_margin)
+        obstacle_clearance = (
+            self.obstacle_margin if obstacle_margin is None else float(obstacle_margin)
+        )
+        if (
+            not np.isfinite(site_clearance)
+            or site_clearance < 0
+            or site_clearance > self.collision_margin
+            or not np.isfinite(obstacle_clearance)
+            or obstacle_clearance < 0
+            or obstacle_clearance > self.obstacle_margin
+        ):
+            raise ValueError("clearance overrides must be non-negative and no larger than planning margins")
+
         data = self._collision_data
+        model = self.model
         data.qpos[:] = self.data.qpos
         data.qpos[self._qpos_addresses] = configuration
         data.qpos[self._gripper_qpos_addresses] = self.gripper_open_joint_positions
         data.qvel[:] = 0.0
         data.ctrl[self._actuator_ids] = configuration
         data.ctrl[self._gripper_actuator_id] = self.gripper_open_control
-        mujoco.mj_forward(self.model, data)
+        mujoco.mj_forward(model, data)
 
         collisions = []
         for contact in data.contact[: data.ncon]:
             geom1, geom2 = int(contact.geom1), int(contact.geom2)
-            body1 = int(self.model.geom_bodyid[geom1])
-            body2 = int(self.model.geom_bodyid[geom2])
-            if body1 == 0 and body2 == 0:
+            body1 = int(model.geom_bodyid[geom1])
+            body2 = int(model.geom_bodyid[geom2])
+            if body1 == 0 or body2 == 0:
                 continue
             collisions.append(
                 Collision(
-                    body1=mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body1) or "world",
-                    body2=mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body2) or "world",
+                    body1=mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body1) or "world",
+                    body2=mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body2) or "world",
                     geom1=geom1,
                     geom2=geom2,
                     distance=float(contact.dist),
                 )
             )
+
+        max_clearance = max(site_clearance, obstacle_clearance) + 1e-6
+        for robot_geom in self._robot_collision_geom_ids:
+            robot_contype = int(model.geom_contype[robot_geom])
+            robot_conaffinity = int(model.geom_conaffinity[robot_geom])
+            for scene_geom in self._scene_geom_ids:
+                scene_contype = int(model.geom_contype[scene_geom])
+                scene_conaffinity = int(model.geom_conaffinity[scene_geom])
+                if not (
+                    robot_contype & scene_conaffinity
+                    or scene_contype & robot_conaffinity
+                ):
+                    continue
+                margin = (
+                    obstacle_clearance
+                    if scene_geom in self._obstacle_geom_ids
+                    else site_clearance
+                )
+                distance = float(
+                    mujoco.mj_geomDistance(
+                        model,
+                        data,
+                        robot_geom,
+                        scene_geom,
+                        max_clearance,
+                        None,
+                    )
+                )
+                if distance <= margin:
+                    robot_body = int(model.geom_bodyid[robot_geom])
+                    robot_body_name = (
+                        mujoco.mj_id2name(
+                            model, mujoco.mjtObj.mjOBJ_BODY, robot_body
+                        )
+                        or "robot"
+                    )
+                    scene_geom_name = (
+                        mujoco.mj_id2name(
+                            model, mujoco.mjtObj.mjOBJ_GEOM, scene_geom
+                        )
+                        or "world_geom"
+                    )
+                    if frozenset((robot_body_name, scene_geom_name)) in self.allowed_contact_pairs:
+                        continue
+                    collisions.append(
+                        Collision(
+                            body1=robot_body_name,
+                            body2="world",
+                            geom1=robot_geom,
+                            geom2=scene_geom,
+                            distance=distance,
+                        )
+                    )
         return tuple(collisions)
 
     def is_collision_free(self, q: np.ndarray) -> bool:

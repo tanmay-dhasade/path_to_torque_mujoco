@@ -15,6 +15,19 @@ class PandaEnvironmentTests(unittest.TestCase):
         self.assertTrue(self.environment.is_collision_free(self.environment.q))
         self.assertEqual(self.environment.configuration_collisions(self.environment.q), ())
 
+    def test_clearance_margins_do_not_change_live_contact_geometry(self) -> None:
+        block_id = mujoco.mj_name2id(
+            self.environment.model,
+            mujoco.mjtObj.mjOBJ_GEOM,
+            "center_block",
+        )
+
+        self.assertEqual(self.environment.model.geom_margin[block_id], 0.0)
+        self.assertGreater(
+            self.environment.obstacle_margin,
+            self.environment.runtime_obstacle_margin,
+        )
+
     def test_grasp_targets_alternate_and_stay_inside_site_bounds(self) -> None:
         left = self.environment.advance_grasp_target()
         right = self.environment.advance_grasp_target()
