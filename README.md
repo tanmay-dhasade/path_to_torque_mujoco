@@ -7,8 +7,9 @@ benchmark suite with an OMPL RRT-Connect planning baseline.
 
 # Demo
 
+![Looping MuJoCo Panda planning demo](media/panda_planning_demo.gif)
 
-https://github.com/user-attachments/assets/5d06dd93-47e5-4b6a-b222-93b29ac7978b
+[Open the full-resolution screencast](https://github.com/user-attachments/assets/5d06dd93-47e5-4b6a-b222-93b29ac7978b)
 
 
 
