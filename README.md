@@ -5,6 +5,13 @@ Panda in MuJoCo. The project currently has a working Python planning and
 execution loop, project-owned Python and C++ TOPPRA implementations, and a
 benchmark suite with an OMPL RRT-Connect planning baseline.
 
+# Demo
+
+
+https://github.com/user-attachments/assets/5d06dd93-47e5-4b6a-b222-93b29ac7978b
+
+
+
 ## Current project state
 
 - A MuJoCo Panda scene has two work sites and a collision-enabled obstacle
