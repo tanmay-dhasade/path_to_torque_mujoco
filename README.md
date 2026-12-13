@@ -52,9 +52,10 @@ python -m unittest discover -s tests -v
 
 ## Benchmark results
 
-The trajectory methods use a shared deterministic 7-DOF path. Both RRT-Connect
-planners use the same 7D bounds, start and goal, rectangular obstacle, planner
-range, and edge-check resolution. The seven-run sample measured:
+The trajectory methods use a shared deterministic 7-DOF path. The fixed-pair
+planner comparison gives all three RRT-Connect implementations the same 7D
+bounds, start and goal, rectangular obstacle, planner range, and edge-check
+resolution. The seven-run sample measured:
 
 | Method | Median compute/planning time | Other result |
 |---|---:|---|
@@ -70,11 +71,39 @@ run, with the same median planner iteration count and similar path length. It
 was about 12 times faster than OMPL; Python was about 15 times slower than
 OMPL. The planners use the same seeds and settings, but Python and C++ use
 different random number generators and therefore explore different paths. The
-project planner uses a goal bias and iteration cap; OMPL uses its own connect
+project planners use a goal bias and iteration cap; OMPL uses its own connect
 strategy and a time limit, so this is an initial implementation comparison
 rather than a fully controlled algorithm study. Validity-sample counts and the
 full configuration are in the report.
 These synthetic results are not a robot hardware performance claim.
+
+### Random start/goal pair scaling
+
+I also generated 1,000 random start/goal pairs on opposite sides of the
+obstacle. Each direct start-to-goal segment intersects the obstacle. All three
+planners received the same ordered pairs, and all solved every pair at the
+10-, 100-, and 1,000-pair checkpoints.
+
+| Problems | Python total planning time | C++ total planning time | OMPL total planning time |
+|---:|---:|---:|---:|
+| 10 | 0.231 s | 0.00085 s | 0.00127 s |
+| 100 | 2.043 s | 0.00881 s | 0.01015 s |
+| 1,000 | 19.495 s | 0.07871 s | 0.11568 s |
+
+These totals sum each planner’s internal planning times; dataset generation and
+executable startup are excluded. Python and C++ use a 3,000-iteration cap,
+while OMPL has a 0.1 s limit per pair. This benchmark is synthetic; the next
+step is to compare on random Panda configurations with the MuJoCo collision
+checker.
+
+![Random-pair RRT-Connect scaling](benchmark_results/rrt_random_pairs_comparison.png)
+
+The [random-pair report](benchmark_results/rrt_random_pairs_report.md) includes
+per-pair summaries, validity checks, and raw results. Reproduce it with:
+
+```bash
+python scripts/benchmark_rrt_random_pairs.py --counts 10 100 1000
+```
 
 ![Runtime and trajectory duration comparison](benchmark_results/parameterizer_comparison.png)
 
@@ -95,7 +124,7 @@ trajectory parameterization and planner measurements.
 
 ## Future scope
 
-1. Compare both RRT-Connect planners on actual Panda scene start and goal pairs
+1. Compare all three RRT-Connect implementations on actual Panda scene start and goal pairs
    using the same MuJoCo collision checker.
 2. Apply shared path simplification and TOPPRA to OMPL paths, measuring planner
    time, parameterization time, path length, trajectory duration, and success
