@@ -71,7 +71,7 @@ These synthetic results are not a robot hardware performance claim.
 
 ![Runtime and trajectory duration comparison](benchmark_results/parameterizer_comparison.png)
 
-![Project and OMPL RRT-Connect comparison](benchmark_results/ompl_planning.png)
+![Project and OMPL RRT-Connect comparison](benchmark_results/rrt_connect_comparison.png)
 
 The full [benchmark report](benchmark_results/benchmark_report.md) and
 [machine-readable results](benchmark_results/benchmark_results.json) include

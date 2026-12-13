@@ -302,7 +302,7 @@ def _write_report(output_dir: Path, measurements: dict[str, object]) -> None:
         axes[0].text(0.5, 0.43, str(ompl_status), ha="center", wrap=True)
     fig.suptitle("RRT-Connect on the same 7D obstacle problem")
     fig.tight_layout()
-    fig.savefig(output_dir / "ompl_planning.png", dpi=180)
+    fig.savefig(output_dir / "rrt_connect_comparison.png", dpi=180)
     plt.close(fig)
 
     lines = [
@@ -333,7 +333,7 @@ def _write_report(output_dir: Path, measurements: dict[str, object]) -> None:
     else:
         lines.append(f"| OMPL RRT-Connect | {ompl_status} | — | — | — |")
     lines.extend(["", "OMPL results are planner-only; they are not time parameterized. The three trajectory methods above use a separate shared joint path."])
-    lines.extend(["", "Charts: `parameterizer_comparison.png` and `ompl_planning.png`."])
+    lines.extend(["", "Charts: `parameterizer_comparison.png` and `rrt_connect_comparison.png`."])
     (output_dir / "benchmark_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

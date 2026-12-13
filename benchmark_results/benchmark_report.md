@@ -22,4 +22,4 @@ Both planners solve the same synthetic configuration-space problem. The project 
 
 OMPL results are planner-only; they are not time parameterized. The three trajectory methods above use a separate shared joint path.
 
-Charts: `parameterizer_comparison.png` and `ompl_planning.png`.
+Charts: `parameterizer_comparison.png` and `rrt_connect_comparison.png`.
