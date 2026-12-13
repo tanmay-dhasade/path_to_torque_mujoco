@@ -12,6 +12,14 @@ target_compile_options(panda_toppra PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(toppra_bench src/toppra_bench.cpp)
 target_link_libraries(toppra_bench PRIVATE panda_toppra)
 
+add_library(panda_rrt_connect src/rrt_connect.cpp)
+target_include_directories(panda_rrt_connect PUBLIC include)
+target_compile_options(panda_rrt_connect PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(rrt_connect_bench src/rrt_connect_bench.cpp)
+target_link_libraries(rrt_connect_bench PRIVATE panda_rrt_connect)
+target_compile_options(rrt_connect_bench PRIVATE -Wall -Wextra -Wpedantic)
+
 find_package(ompl QUIET)
 if(ompl_FOUND)
   find_library(OMPL_SHARED_LIBRARY NAMES ompl REQUIRED)

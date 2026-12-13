@@ -5,19 +5,33 @@
   "path_dimension": 7,
   "joint_velocity_limit": 0.5,
   "joint_acceleration_limit": 1.0,
-  "linear_time": 0.0001605400029802695,
+  "linear_time": 0.00017996900714933872,
   "linear_duration": 2.756796849450561,
-  "python_toppra_time": 0.02919687500980217,
+  "python_toppra_time": 0.04250466400117148,
   "python_toppra_duration": 5.699006089430169,
   "path_length": 2.1005678489106705,
-  "cpp_toppra_time": 0.00027417,
+  "cpp_toppra_time": 0.000362894,
   "cpp_toppra_duration": 5.69900604719,
   "cpp_grid_points": 57.0,
   "project_rrt": {
     "status": "success 7/7",
-    "planning_time": 0.016683740002918057,
+    "planning_time": 0.01829238400387112,
     "path_length": 3.8452582713345196,
     "waypoints": 21,
+    "validity_samples": 1269,
+    "iterations": 113,
+    "step_size": 0.2,
+    "edge_resolution": 0.02,
+    "goal_bias": 0.15,
+    "max_iterations": 3000
+  },
+  "cpp_rrt": {
+    "status": "success 7/7",
+    "planning_time": 9.816e-05,
+    "path_length": 3.79690102927,
+    "waypoints": 20,
+    "iterations": 113,
+    "validity_samples": 1446,
     "step_size": 0.2,
     "edge_resolution": 0.02,
     "goal_bias": 0.15,
@@ -25,8 +39,9 @@
   },
   "ompl": {
     "status": "success 7/7",
-    "ompl_planning_time": 0.00121759,
+    "ompl_planning_time": 0.001211826,
     "ompl_path_length": 3.83652208924,
-    "ompl_states": 21
+    "ompl_states": 21,
+    "ompl_validity_samples": 1152
   }
 }

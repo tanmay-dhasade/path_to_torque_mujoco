@@ -17,11 +17,12 @@ benchmark suite with an OMPL RRT-Connect planning baseline.
   constrained speed profile and drives the simulated robot between alternating
   sites. The parameterizer is implemented in this project without the external
   TOPPRA package.
-- C++ TOPPRA is implemented as a standalone C++17 library with a command-line
-  benchmark executable. Its benchmarked trajectory duration matches the Python
-  result on the shared input path.
-- Project RRT-Connect is benchmarked directly against OMPL RRT-Connect on the
-  same synthetic 7D obstacle problem. OMPL plans geometric paths; the planner
+- C++ TOPPRA and the project RRT-Connect are implemented as standalone C++17
+  libraries with benchmark executables. C++ TOPPRA matches the Python duration
+  on the shared path; C++ RRT-Connect ports the project's sampling and connect
+  strategy.
+- Project Python/C++ RRT-Connect are benchmarked against OMPL RRT-Connect on
+  the same synthetic 7D obstacle problem. OMPL plans geometric paths; planner
   comparison is separate from trajectory time parameterization.
 
 See [the problem definition](docs/PROBLEM_DEFINITION.md) for the system
@@ -57,16 +58,22 @@ range, and edge-check resolution. The seven-run sample measured:
 
 | Method | Median compute/planning time | Other result |
 |---|---:|---|
-| Linear Python timing | 0.161 ms | 2.757 s trajectory; no acceleration constraint |
-| Python TOPPRA | 29.197 ms | 5.699 s trajectory |
-| C++ TOPPRA | 0.274 ms | 5.699 s trajectory |
-| Project Python RRT-Connect | 16.684 ms | 7/7 success; 3.845 rad median path |
-| OMPL RRT-Connect | 1.218 ms | 7/7 success; 3.837 rad median path |
+| Linear Python timing | 0.180 ms | 2.757 s trajectory; no acceleration constraint |
+| Python TOPPRA | 42.505 ms | 5.699 s trajectory |
+| C++ TOPPRA | 0.363 ms | 5.699 s trajectory |
+| Project Python RRT-Connect | 18.292 ms | 7/7 success; 3.845 rad median path |
+| Project C++ RRT-Connect | 0.098 ms | 7/7 success; 3.797 rad median path |
+| OMPL RRT-Connect | 1.212 ms | 7/7 success; 3.837 rad median path |
 
-OMPL was about 14 times faster on this synthetic planning case, with a similar
-median path length. The project planner uses a goal bias and iteration cap;
-OMPL uses its own connect strategy and a time limit, so this is an initial
-implementation comparison rather than a fully controlled algorithm study.
+The C++ port was about 186 times faster than the Python implementation on this
+run, with the same median planner iteration count and similar path length. It
+was about 12 times faster than OMPL; Python was about 15 times slower than
+OMPL. The planners use the same seeds and settings, but Python and C++ use
+different random number generators and therefore explore different paths. The
+project planner uses a goal bias and iteration cap; OMPL uses its own connect
+strategy and a time limit, so this is an initial implementation comparison
+rather than a fully controlled algorithm study. Validity-sample counts and the
+full configuration are in the report.
 These synthetic results are not a robot hardware performance claim.
 
 ![Runtime and trajectory duration comparison](benchmark_results/parameterizer_comparison.png)

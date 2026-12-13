@@ -9,6 +9,8 @@
 #include <iostream>
 #include <memory>
 
+#include <cstddef>
+
 namespace ob = ompl::base;
 namespace og = ompl::geometric;
 
@@ -23,7 +25,9 @@ int main(int argc, char** argv) {
   space->setBounds(bounds);
 
   og::SimpleSetup setup(space);
-  setup.setStateValidityChecker([](const ob::State* state) {
+  std::size_t validity_samples = 0;
+  setup.setStateValidityChecker([&validity_samples](const ob::State* state) {
+    ++validity_samples;
     const auto* q = state->as<ob::RealVectorStateSpace::StateType>();
     // A fixed rectangular configuration-space obstacle gives a repeatable
     // 7D RRT-Connect planning problem.
@@ -52,12 +56,12 @@ int main(int argc, char** argv) {
   const double elapsed = std::chrono::duration<double>(finished - started).count();
   if (!status) {
     std::cout.precision(12);
-    std::cout << "failed," << elapsed << ",0,0\n";
+    std::cout << "failed," << elapsed << ",0,0," << validity_samples << '\n';
     return 0;
   }
   const auto& path = setup.getSolutionPath();
   std::cout.precision(12);
   std::cout << "success," << elapsed << ',' << path.getStateCount() << ','
-            << path.length() << '\n';
+            << path.length() << ',' << validity_samples << '\n';
   return 0;
 }
