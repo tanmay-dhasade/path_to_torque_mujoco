@@ -1,4 +1,6 @@
-method,median_compute_seconds,trajectory_duration_seconds
-Linear Python,8.814100874587893e-05,2.756796849450561
-TOPPRA Python,0.023971575996256433,5.699006089430169
-TOPPRA C++,0.000224969,5.69900604719
+method,median_compute_seconds,trajectory_duration_seconds,successes,trials,median_path_length_rad,median_path_states
+Linear Python,0.0001605400029802695,2.756796849450561,,,,
+TOPPRA Python,0.02919687500980217,5.699006089430169,,,,
+TOPPRA C++,0.00027417,5.69900604719,,,,
+Project Python RRT-Connect,0.016683740002918057,,success 7/7,7,3.8452582713345196,21
+OMPL RRT-Connect,0.00121759,,success 7/7,7,3.83652208924,21

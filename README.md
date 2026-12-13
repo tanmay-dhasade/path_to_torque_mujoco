@@ -20,9 +20,9 @@ benchmark suite with an OMPL RRT-Connect planning baseline.
 - C++ TOPPRA is implemented as a standalone C++17 library with a command-line
   benchmark executable. Its benchmarked trajectory duration matches the Python
   result on the shared input path.
-- OMPL RRT-Connect is included as a separate planning baseline. OMPL plans and
-  simplifies geometric paths; it does not provide the same time parameterization
-  operation as TOPPRA.
+- Project RRT-Connect is benchmarked directly against OMPL RRT-Connect on the
+  same synthetic 7D obstacle problem. OMPL plans geometric paths; the planner
+  comparison is separate from trajectory time parameterization.
 
 See [the problem definition](docs/PROBLEM_DEFINITION.md) for the system
 boundary, task cycle, assumptions, and success criteria. The
@@ -51,21 +51,27 @@ python -m unittest discover -s tests -v
 
 ## Benchmark results
 
-The current benchmark uses a deterministic 7-DOF joint path for linear Python
-timing and Python/C++ TOPPRA, and a separate fixed 7D obstacle planning problem
-for OMPL. OMPL planning time is reported separately because it measures path
-search rather than trajectory parameterization.
+The trajectory methods use a shared deterministic 7-DOF path. Both RRT-Connect
+planners use the same 7D bounds, start and goal, rectangular obstacle, planner
+range, and edge-check resolution. The seven-run sample measured:
 
-On the current seven-run sample, Python TOPPRA took 23.972 ms and C++ TOPPRA
-took 0.225 ms median compute time. Both produced a 5.699 s trajectory under the
-same joint limits. Linear timing took 0.088 ms and produced a 2.757 s path; it
-does not enforce acceleration limits. OMPL RRT-Connect solved all seven trials
-with a median planning time of 1.265 ms. These are initial synthetic benchmark
-results, not a robot hardware performance claim.
+| Method | Median compute/planning time | Other result |
+|---|---:|---|
+| Linear Python timing | 0.161 ms | 2.757 s trajectory; no acceleration constraint |
+| Python TOPPRA | 29.197 ms | 5.699 s trajectory |
+| C++ TOPPRA | 0.274 ms | 5.699 s trajectory |
+| Project Python RRT-Connect | 16.684 ms | 7/7 success; 3.845 rad median path |
+| OMPL RRT-Connect | 1.218 ms | 7/7 success; 3.837 rad median path |
+
+OMPL was about 14 times faster on this synthetic planning case, with a similar
+median path length. The project planner uses a goal bias and iteration cap;
+OMPL uses its own connect strategy and a time limit, so this is an initial
+implementation comparison rather than a fully controlled algorithm study.
+These synthetic results are not a robot hardware performance claim.
 
 ![Runtime and trajectory duration comparison](benchmark_results/parameterizer_comparison.png)
 
-![OMPL planning baseline](benchmark_results/ompl_planning.png)
+![Project and OMPL RRT-Connect comparison](benchmark_results/ompl_planning.png)
 
 The full [benchmark report](benchmark_results/benchmark_report.md) and
 [machine-readable results](benchmark_results/benchmark_results.json) include
@@ -77,12 +83,13 @@ python scripts/benchmark_trajectories.py --repeats 7
 ```
 
 The script builds the C++ and OMPL executables and refreshes the report, CSV,
-JSON, and chart files in `benchmark_results/`.
+JSON, and chart files in `benchmark_results/`. The CSV and JSON include both
+trajectory parameterization and planner measurements.
 
 ## Future scope
 
-1. Use OMPL to generate paths for the Panda scene with the same state space,
-   collision checker, start and goal pairs as the project RRT-Connect planner.
+1. Compare both RRT-Connect planners on actual Panda scene start and goal pairs
+   using the same MuJoCo collision checker.
 2. Apply shared path simplification and TOPPRA to OMPL paths, measuring planner
    time, parameterization time, path length, trajectory duration, and success
    rate separately.

@@ -3,18 +3,23 @@
 - Path: deterministic 7-DOF joint path (8 waypoints).
 - Repetitions: 7; velocity limit: 0.5 rad/s per joint; acceleration limit: 1.0 rad/s² per joint.
 - Linear Python, Python TOPPRA, and C++ TOPPRA use the same path.
-- OMPL RRT-Connect is a separate collision-aware planning benchmark, not a time parameterizer.
+- Project RRT-Connect and OMPL RRT-Connect use the same 7D bounds, start/goal, rectangular obstacle, 0.2 rad range, and 0.02 rad edge-check resolution.
 
 | Method | Median compute time | Trajectory duration |
 |---|---:|---:|
-| Linear Python | 0.088 ms | 2.757 s |
-| TOPPRA Python | 23.972 ms | 5.699 s |
-| TOPPRA C++ | 0.225 ms | 5.699 s |
+| Linear Python | 0.161 ms | 2.757 s |
+| TOPPRA Python | 29.197 ms | 5.699 s |
+| TOPPRA C++ | 0.274 ms | 5.699 s |
 
-## OMPL RRT-Connect planner baseline
+## RRT-Connect planner comparison
 
-- Status: success 7/7.
-- Median planning time: 1.265 ms.
-- Median path length: 3.857 rad in 7D; median states: 21.
+Both planners solve the same synthetic configuration-space problem. The project planner uses a 0.15 goal bias and a 3,000 iteration cap; OMPL uses a 2 s solve timeout and matching range and validity-check resolution.
+
+| Planner | Success | Median planning time | Median path length | Median path states |
+|---|---:|---:|---:|---:|
+| Project Python RRT-Connect | success 7/7 | 16.684 ms | 3.845 rad | 21 |
+| OMPL RRT-Connect | success 7/7 | 1.218 ms | 3.837 rad | 21 |
+
+OMPL results are planner-only; they are not time parameterized. The three trajectory methods above use a separate shared joint path.
 
 Charts: `parameterizer_comparison.png` and `ompl_planning.png`.

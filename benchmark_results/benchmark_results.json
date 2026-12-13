@@ -5,18 +5,28 @@
   "path_dimension": 7,
   "joint_velocity_limit": 0.5,
   "joint_acceleration_limit": 1.0,
-  "linear_time": 8.814100874587893e-05,
+  "linear_time": 0.0001605400029802695,
   "linear_duration": 2.756796849450561,
-  "python_toppra_time": 0.023971575996256433,
+  "python_toppra_time": 0.02919687500980217,
   "python_toppra_duration": 5.699006089430169,
   "path_length": 2.1005678489106705,
-  "cpp_toppra_time": 0.000224969,
+  "cpp_toppra_time": 0.00027417,
   "cpp_toppra_duration": 5.69900604719,
   "cpp_grid_points": 57.0,
+  "project_rrt": {
+    "status": "success 7/7",
+    "planning_time": 0.016683740002918057,
+    "path_length": 3.8452582713345196,
+    "waypoints": 21,
+    "step_size": 0.2,
+    "edge_resolution": 0.02,
+    "goal_bias": 0.15,
+    "max_iterations": 3000
+  },
   "ompl": {
     "status": "success 7/7",
-    "ompl_planning_time": 0.001264531,
-    "ompl_path_length": 3.85727606091,
+    "ompl_planning_time": 0.00121759,
+    "ompl_path_length": 3.83652208924,
     "ompl_states": 21
   }
 }

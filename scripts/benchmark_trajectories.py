@@ -16,11 +16,16 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from panda_planning import LinearJointTrajectory, TOPPRA
+from panda_planning import LinearJointTrajectory, RRTConnect, TOPPRA
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CPP_DIR = ROOT / "cpp"
+PLANNING_BOUNDS = np.tile(np.array([[-1.0, 1.0]]), (7, 1))
+PLANNING_START = np.array([-0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+PLANNING_GOAL = np.array([0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+PLANNING_STEP_SIZE = 0.2
+PLANNING_EDGE_RESOLUTION = 0.02
 
 
 def _cmake() -> str:
@@ -117,6 +122,63 @@ def _benchmark_cpp(executable: Path, path: np.ndarray, repeats: int) -> dict[str
     }
 
 
+def _planning_state_is_free(configuration: np.ndarray) -> bool:
+    """Shared synthetic 7D rectangular obstacle used by both planners."""
+    inside_obstacle = (
+        -0.15 < configuration[0] < 0.15
+        and -0.3 < configuration[1] < 0.3
+    )
+    return bool(np.all(configuration >= -1.0) and np.all(configuration <= 1.0) and not inside_obstacle)
+
+
+def _planning_edge_is_free(start: np.ndarray, goal: np.ndarray) -> bool:
+    """Check an interpolated edge at the configured maximum joint-space step."""
+    distance = float(np.linalg.norm(goal - start))
+    steps = max(1, int(np.ceil(distance / PLANNING_EDGE_RESOLUTION)))
+    for fraction in np.linspace(0.0, 1.0, steps + 1):
+        if not _planning_state_is_free(start + fraction * (goal - start)):
+            return False
+    return True
+
+
+def _benchmark_python_rrt(repeats: int, seed: int) -> dict[str, object]:
+    """Run project RRT-Connect on the identical synthetic problem as OMPL."""
+    times: list[float] = []
+    lengths: list[float] = []
+    waypoints: list[int] = []
+    successes = 0
+    for repeat in range(repeats):
+        planner = RRTConnect(
+            PLANNING_BOUNDS,
+            _planning_edge_is_free,
+            step_size=PLANNING_STEP_SIZE,
+            max_iterations=3000,
+            goal_bias=0.15,
+            seed=seed + repeat,
+        )
+        result = planner.plan(PLANNING_START, PLANNING_GOAL)
+        times.append(result.planning_time)
+        if result.status == "success" and result.path is not None:
+            successes += 1
+            waypoints.append(len(result.path))
+            lengths.append(float(np.linalg.norm(np.diff(result.path, axis=0), axis=1).sum()))
+        else:
+            waypoints.append(0)
+            lengths.append(float("nan"))
+    successful_lengths = [length for length in lengths if np.isfinite(length)]
+    successful_waypoints = [count for count in waypoints if count > 0]
+    return {
+        "status": f"success {successes}/{repeats}",
+        "planning_time": statistics.median(times),
+        "path_length": statistics.median(successful_lengths) if successful_lengths else None,
+        "waypoints": statistics.median(successful_waypoints) if successful_waypoints else None,
+        "step_size": PLANNING_STEP_SIZE,
+        "edge_resolution": PLANNING_EDGE_RESOLUTION,
+        "goal_bias": 0.15,
+        "max_iterations": 3000,
+    }
+
+
 def _benchmark_ompl(
     executable: Path | None, repeats: int, timeout: float, seed: int
 ) -> dict[str, object]:
@@ -159,9 +221,37 @@ def _write_report(output_dir: Path, measurements: dict[str, object]) -> None:
     ]
     with (output_dir / "benchmark_results.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file, lineterminator="\n")
-        writer.writerow(["method", "median_compute_seconds", "trajectory_duration_seconds"])
+        writer.writerow([
+            "method",
+            "median_compute_seconds",
+            "trajectory_duration_seconds",
+            "successes",
+            "trials",
+            "median_path_length_rad",
+            "median_path_states",
+        ])
         for row in parameterizers:
-            writer.writerow(row)
+            writer.writerow([*row, "", "", "", ""])
+        project_rrt = measurements["project_rrt"]
+        writer.writerow([
+            "Project Python RRT-Connect",
+            project_rrt["planning_time"],
+            "",
+            project_rrt["status"],
+            measurements["repeats"],
+            project_rrt["path_length"],
+            project_rrt["waypoints"],
+        ])
+        ompl_metrics = measurements["ompl"]
+        writer.writerow([
+            "OMPL RRT-Connect",
+            ompl_metrics.get("ompl_planning_time", ""),
+            "",
+            ompl_metrics.get("status", "unavailable"),
+            measurements["repeats"],
+            ompl_metrics.get("ompl_path_length", ""),
+            ompl_metrics.get("ompl_states", ""),
+        ])
 
     labels = [row[0] for row in parameterizers]
     compute = [float(row[1]) * 1e3 for row in parameterizers]
@@ -184,17 +274,33 @@ def _write_report(output_dir: Path, measurements: dict[str, object]) -> None:
     plt.close(fig)
 
     ompl_status = measurements["ompl"].get("status", "unknown")  # type: ignore[union-attr]
-    fig, axis = plt.subplots(figsize=(6, 4))
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2))
     if "ompl_planning_time" in measurements["ompl"]:  # type: ignore[operator]
         ompl = measurements["ompl"]  # type: ignore[assignment]
-        axis.bar(["OMPL RRT-Connect"], [float(ompl["ompl_planning_time"]) * 1e3], color="#ee6666")
-        axis.set_ylabel("Median planning time (ms)")
-        axis.set_title("OMPL planning baseline (separate task)")
-        axis.grid(axis="y", alpha=0.25)
+        project_rrt = measurements["project_rrt"]  # type: ignore[assignment]
+        axes[0].bar(
+            ["Project Python", "OMPL"],
+            [float(project_rrt["planning_time"]) * 1e3, float(ompl["ompl_planning_time"]) * 1e3],
+            color=["#5470c6", "#ee6666"],
+        )
+        axes[0].set_ylabel("Median planning time (ms, log scale)")
+        axes[0].set_yscale("log")
+        axes[0].set_title("Planning time")
+        axes[0].grid(axis="y", alpha=0.25)
+        axes[1].bar(
+            ["Project Python", "OMPL"],
+            [float(project_rrt["path_length"]), float(ompl["ompl_path_length"])],
+            color=["#5470c6", "#ee6666"],
+        )
+        axes[1].set_ylabel("Median path length (rad in 7D)")
+        axes[1].set_title("Path length")
+        axes[1].grid(axis="y", alpha=0.25)
     else:
-        axis.axis("off")
-        axis.text(0.5, 0.6, "OMPL benchmark unavailable", ha="center", fontsize=13)
-        axis.text(0.5, 0.43, str(ompl_status), ha="center", wrap=True)
+        for axis in axes:
+            axis.axis("off")
+        axes[0].text(0.5, 0.6, "OMPL benchmark unavailable", ha="center", fontsize=13)
+        axes[0].text(0.5, 0.43, str(ompl_status), ha="center", wrap=True)
+    fig.suptitle("RRT-Connect on the same 7D obstacle problem")
     fig.tight_layout()
     fig.savefig(output_dir / "ompl_planning.png", dpi=180)
     plt.close(fig)
@@ -205,23 +311,28 @@ def _write_report(output_dir: Path, measurements: dict[str, object]) -> None:
         f"- Path: deterministic 7-DOF joint path ({measurements['path_waypoints']} waypoints).",
         f"- Repetitions: {measurements['repeats']}; velocity limit: 0.5 rad/s per joint; acceleration limit: 1.0 rad/s² per joint.",
         "- Linear Python, Python TOPPRA, and C++ TOPPRA use the same path.",
-        "- OMPL RRT-Connect is a separate collision-aware planning benchmark, not a time parameterizer.",
+        "- Project RRT-Connect and OMPL RRT-Connect use the same 7D bounds, start/goal, rectangular obstacle, 0.2 rad range, and 0.02 rad edge-check resolution.",
         "",
         "| Method | Median compute time | Trajectory duration |",
         "|---|---:|---:|",
     ]
     for name, runtime, duration in parameterizers:
         lines.append(f"| {name} | {float(runtime) * 1e3:.3f} ms | {float(duration):.3f} s |")
-    lines.extend(["", "## OMPL RRT-Connect planner baseline", ""])
+    lines.extend(["", "## RRT-Connect planner comparison", ""])
+    project_rrt = measurements["project_rrt"]
+    lines.extend([
+        "Both planners solve the same synthetic configuration-space problem. The project planner uses a 0.15 goal bias and a 3,000 iteration cap; OMPL uses a 2 s solve timeout and matching range and validity-check resolution.",
+        "",
+        "| Planner | Success | Median planning time | Median path length | Median path states |",
+        "|---|---:|---:|---:|---:|",
+        f"| Project Python RRT-Connect | {project_rrt['status']} | {float(project_rrt['planning_time']) * 1e3:.3f} ms | {float(project_rrt['path_length']):.3f} rad | {int(project_rrt['waypoints'])} |",
+    ])
     ompl = measurements["ompl"]
     if "ompl_planning_time" in ompl:  # type: ignore[operator]
-        lines.extend([
-            f"- Status: {ompl_status}.",
-            f"- Median planning time: {float(ompl['ompl_planning_time']) * 1e3:.3f} ms.",  # type: ignore[index]
-            f"- Median path length: {float(ompl['ompl_path_length']):.3f} rad in 7D; median states: {int(ompl['ompl_states'])}.",  # type: ignore[index]
-        ])
+        lines.append(f"| OMPL RRT-Connect | {ompl_status} | {float(ompl['ompl_planning_time']) * 1e3:.3f} ms | {float(ompl['ompl_path_length']):.3f} rad | {int(ompl['ompl_states'])} |")  # type: ignore[index]
     else:
-        lines.append(f"- Status: {ompl_status}.")
+        lines.append(f"| OMPL RRT-Connect | {ompl_status} | — | — | — |")
+    lines.extend(["", "OMPL results are planner-only; they are not time parameterized. The three trajectory methods above use a separate shared joint path."])
     lines.extend(["", "Charts: `parameterizer_comparison.png` and `ompl_planning.png`."])
     (output_dir / "benchmark_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -248,6 +359,7 @@ def main() -> None:
         "joint_acceleration_limit": 1.0,
         **_benchmark_python(path, args.repeats),
         **_benchmark_cpp(toppra_cpp, path, args.repeats),
+        "project_rrt": _benchmark_python_rrt(args.repeats, args.seed),
     }
     measurements["ompl"] = _benchmark_ompl(
         ompl_executable, args.repeats, args.ompl_timeout, args.seed

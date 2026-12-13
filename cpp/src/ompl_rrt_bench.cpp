@@ -30,6 +30,8 @@ int main(int argc, char** argv) {
     return !(q->values[0] > -0.15 && q->values[0] < 0.15 &&
              q->values[1] > -0.3 && q->values[1] < 0.3);
   });
+  setup.getSpaceInformation()->setStateValidityCheckingResolution(
+      0.02 / space->getMaximumExtent());
 
   ob::ScopedState<> start(space), goal(space);
   for (unsigned int joint = 0; joint < 7; ++joint) {
@@ -42,6 +44,7 @@ int main(int argc, char** argv) {
   auto planner = std::make_shared<og::RRTConnect>(setup.getSpaceInformation());
   planner->setRange(0.2);
   setup.setPlanner(planner);
+  setup.setup();
 
   const auto started = std::chrono::steady_clock::now();
   const ob::PlannerStatus status = setup.solve(timeout);
